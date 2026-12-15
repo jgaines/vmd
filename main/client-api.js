@@ -1,71 +1,71 @@
-/* global vmd:true */
-
 const {
+  contextBridge,
   ipcRenderer,
-  remote,
+  webUtils,
 } = require('electron');
 
-const sharedState = remote.require('../shared/shared-state');
+function listen(channel, listener) {
+  ipcRenderer.on(channel, (event, ...args) => listener(...args));
+}
 
-const electron = {
-  ipc: ipcRenderer,
-  sharedState,
-};
+contextBridge.exposeInMainWorld('vmd', {
+  clearSelection() {
+    ipcRenderer.send('clear-selection');
+  },
 
-// no var/let/const on purpose
-vmd = Object.assign({
+  closeWindow() {
+    ipcRenderer.send('close-window');
+  },
+
+  copyImage(image) {
+    ipcRenderer.send('copy-image', image);
+  },
+
+  copyText(value) {
+    ipcRenderer.send('copy-text', value);
+  },
+
+  getPathForFile(file) {
+    return webUtils.getPathForFile(file);
+  },
+
+  on(channel, listener) {
+    listen(channel, listener);
+  },
+
+  openExternal(href) {
+    ipcRenderer.send('open-external', href);
+  },
+
   openFile(filePath) {
-    electron.ipc.send('open-file', filePath);
+    ipcRenderer.send('open-file', filePath);
   },
 
   openFileDialog() {
-    electron.ipc.send('open-file-dialog');
+    ipcRenderer.send('open-file-dialog');
   },
 
-  on(eventName, listener) {
-    if (!electron.ipc) { return; }
-    electron.ipc.on(eventName, listener);
+  openPath(filePath) {
+    ipcRenderer.send('open-path', filePath);
   },
 
-  off(eventName, listener) {
-    if (!electron.ipc) {
-      return;
-    }
-    if (typeof listener !== 'function') {
-      return;
-    }
-    electron.ipc.removeListener(eventName, listener);
+  resolveLink(link) {
+    return ipcRenderer.sendSync('resolve-link', link);
   },
 
-  onPrintAction(callback) {
-    vmd.on('print', callback);
+  setFilePath(filePath) {
+    ipcRenderer.send('set-file-path', filePath);
   },
 
-  onFindAction(callback) {
-    vmd.on('find', callback);
+  setHistoryStatus(status) {
+    ipcRenderer.send('set-history-status', status);
   },
 
-  onHistoryBackAction(callback) {
-    vmd.on('history-back', callback);
+  setSelection(selection) {
+    ipcRenderer.send('set-selection', selection);
   },
 
-  onHistoryForwardAction(callback) {
-    vmd.on('history-forward', callback);
+  showContextMenu(model) {
+    ipcRenderer.send('show-context-menu', model);
   },
-
-  onZoomInAction(callback) {
-    vmd.on('zoom-in', callback);
-  },
-
-  onZoomOutAction(callback) {
-    vmd.on('zoom-out', callback);
-  },
-
-  onZoomResetAction(callback) {
-    vmd.on('zoom-reset', callback);
-  },
-
-  onContent(callback) {
-    vmd.on('md', callback);
-  },
-}, electron.sharedState);
+});

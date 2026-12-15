@@ -1,16 +1,12 @@
 #!/usr/bin/env node
 
-/* eslint-disable import/no-extraneous-dependencies */
-
 const childProcess = require('child_process');
 const fs = require('fs');
 const path = require('path');
-const util = require('util');
-const request = require('request');
 const promiseRetryer = require('promise-retryer')(Promise);
 
 const token = process.env.GITHUB_ACCESS_TOKEN;
-const { version } = require('../package');
+const { version } = require('../package.json');
 
 const repo = 'yoshuawuyts/vmd';
 
@@ -35,18 +31,13 @@ function zipAsset(asset) {
     }
 
     const command = `zip --recurse-paths --symlinks '${outPath}' '${assetBase}'`;
-    const options = {
-      cwd: assetDirectory,
-      maxBuffer: Infinity,
-    };
+    const options = { cwd: assetDirectory, maxBuffer: Infinity };
 
-    childProcess.exec(command, options, (err) => {
+    childProcess.exec(command, options, err => {
       if (err) {
         reject(err);
       } else {
-        resolve(Object.assign({}, asset, {
-          path: outPath,
-        }));
+        resolve(Object.assign({}, asset, { path: outPath }));
       }
     });
   });
@@ -66,18 +57,13 @@ function targzAsset(asset) {
     }
 
     const command = `tar -czf '${outPath}' '${assetBase}'`;
-    const options = {
-      cwd: assetDirectory,
-      maxBuffer: Infinity,
-    };
+    const options = { cwd: assetDirectory, maxBuffer: Infinity };
 
-    childProcess.exec(command, options, (err) => {
+    childProcess.exec(command, options, err => {
       if (err) {
         reject(err);
       } else {
-        resolve(Object.assign({}, asset, {
-          path: outPath,
-        }));
+        resolve(Object.assign({}, asset, { path: outPath }));
       }
     });
   });
@@ -85,48 +71,17 @@ function targzAsset(asset) {
 
 function archiveAssets() {
   const outPath = path.join(__dirname, '..', 'build');
-
   const assets = [
-    {
-      name: `vmd-${version}-mac.zip`,
-      path: path.join(outPath, 'vmd-darwin-x64', 'vmd.app'),
-    },
-    {
-      name: `vmd-${version}-mac.tar.gz`,
-      path: path.join(outPath, 'vmd-darwin-x64', 'vmd.app'),
-    },
-    {
-      name: `vmd-${version}-linux-ia32.zip`,
-      path: path.join(outPath, 'vmd-linux-ia32'),
-    },
-    {
-      name: `vmd-${version}-linux-ia32.tar.gz`,
-      path: path.join(outPath, 'vmd-linux-ia32'),
-    },
-    {
-      name: `vmd-${version}-linux-x64.zip`,
-      path: path.join(outPath, 'vmd-linux-x64'),
-    },
-    {
-      name: `vmd-${version}-linux-x64.tar.gz`,
-      path: path.join(outPath, 'vmd-linux-x64'),
-    },
-    {
-      name: `vmd-${version}-win32-ia32.zip`,
-      path: path.join(outPath, 'vmd-win32-ia32'),
-    },
-    {
-      name: `vmd-${version}-win32-ia32.tar.gz`,
-      path: path.join(outPath, 'vmd-win32-ia32'),
-    },
-    {
-      name: `vmd-${version}-win32-x64.zip`,
-      path: path.join(outPath, 'vmd-win32-x64'),
-    },
-    {
-      name: `vmd-${version}-win32-x64.tar.gz`,
-      path: path.join(outPath, 'vmd-win32-x64'),
-    },
+    { name: `vmd-${version}-mac.zip`, path: path.join(outPath, 'vmd-darwin-x64', 'vmd.app') },
+    { name: `vmd-${version}-mac.tar.gz`, path: path.join(outPath, 'vmd-darwin-x64', 'vmd.app') },
+    { name: `vmd-${version}-linux-ia32.zip`, path: path.join(outPath, 'vmd-linux-ia32') },
+    { name: `vmd-${version}-linux-ia32.tar.gz`, path: path.join(outPath, 'vmd-linux-ia32') },
+    { name: `vmd-${version}-linux-x64.zip`, path: path.join(outPath, 'vmd-linux-x64') },
+    { name: `vmd-${version}-linux-x64.tar.gz`, path: path.join(outPath, 'vmd-linux-x64') },
+    { name: `vmd-${version}-win32-ia32.zip`, path: path.join(outPath, 'vmd-win32-ia32') },
+    { name: `vmd-${version}-win32-ia32.tar.gz`, path: path.join(outPath, 'vmd-win32-ia32') },
+    { name: `vmd-${version}-win32-x64.zip`, path: path.join(outPath, 'vmd-win32-x64') },
+    { name: `vmd-${version}-win32-x64.tar.gz`, path: path.join(outPath, 'vmd-win32-x64') },
   ];
 
   function archiveAsset(asset) {
@@ -145,82 +100,68 @@ function archiveAssets() {
 }
 
 function createRelease(assets) {
+  const uri = `https://api.github.com/repos/${repo}/releases`;
   const options = {
-    uri: `https://api.github.com/repos/${repo}/releases`,
+    method: 'POST',
     headers: {
       Authorization: `token ${token}`,
+      'Content-Type': 'application/json',
       'User-Agent': `node/${process.versions.node}`,
     },
-    json: {
+    body: JSON.stringify({
       tag_name: `${version}`,
       target_commitish: 'master',
       name: `vmd v${version}`,
       body: 'An awesome new release :tada:',
       draft: true,
       prerelease: false,
-    },
+    }),
   };
 
-  return new Promise((resolve, reject) => {
-    console.log(`creating new draft release v${version}`);
-
-    request.post(options, (err, response, body) => {
-      if (err) {
-        reject(Error(`Request failed: ${err.message || err}`));
-        return;
+  console.log(`creating new draft release v${version}`);
+  return fetch(uri, options)
+    .then(async response => ({ response, body: await response.json() }))
+    .then(({ response, body }) => {
+      if (response.status !== 201) {
+        throw Error(`Non-201 response: ${response.status}\n${JSON.stringify(body)}`);
       }
-
-      if (response.statusCode !== 201) {
-        reject(Error(`Non-201 response: ${response.statusCode}\n${util.inspect(body)}`));
-        return;
-      }
-
-      resolve({ assets, draft: body });
+      return { assets, draft: body };
     });
-  });
 }
 
 function publishRelease(releases) {
   const release = releases[0];
   const options = {
-    uri: release.draft.url,
+    method: 'POST',
     headers: {
       Authorization: `token ${token}`,
+      'Content-Type': 'application/json',
       'User-Agent': `node/${process.versions.node}`,
     },
-    json: {
-      draft: false,
-    },
+    body: JSON.stringify({ draft: false }),
   };
 
-  return new Promise((resolve, reject) => {
-    console.log('publishing release');
-
-    request.post(options, (err, response, body) => {
-      if (err) {
-        reject(Error(`Request failed: ${err.message || err}`));
-        return;
+  console.log('publishing release');
+  return fetch(release.draft.url, options)
+    .then(async response => ({ response, body: await response.json() }))
+    .then(({ response, body }) => {
+      if (response.status !== 200) {
+        throw Error(`Non-200 response: ${response.status}\n${JSON.stringify(body)}`);
       }
-
-      if (response.statusCode !== 200) {
-        reject(Error(`Non-200 response: ${response.statusCode}\n${util.inspect(body)}`));
-        return;
-      }
-
-      resolve(body);
+      return body;
     });
-  });
 }
 
 function uploadAsset(release, asset) {
-  function upload() {
+  async function upload() {
     const contentType = {
       '.zip': 'application/zip',
       '.gz': 'application/tar+gzip',
     }[path.extname(asset.name)];
-
     const options = {
-      uri: release.upload_url.replace(/\{.*$/, `?name=${asset.name}`),
+      body: fs.createReadStream(asset.path),
+      duplex: 'half',
+      method: 'POST',
       headers: {
         Authorization: `token ${token}`,
         'Content-Type': contentType,
@@ -228,24 +169,14 @@ function uploadAsset(release, asset) {
         'User-Agent': `node/${process.versions.node}`,
       },
     };
+    const uri = release.upload_url.replace(/\{.*$/, `?name=${asset.name}`);
+    const response = await fetch(uri, options);
+    const body = await response.text();
 
-    return new Promise((resolve, reject) => {
-      const assetRequest = request.post(options, (err, response, body) => {
-        if (err) {
-          reject(Error(`Uploading asset failed: ${err.message || err}`));
-          return;
-        }
-
-        if (response.statusCode >= 400) {
-          reject(Error(`400+ response: ${response.statusCode}\n${util.inspect(body)}`));
-          return;
-        }
-
-        resolve(asset);
-      });
-
-      fs.createReadStream(asset.path).pipe(assetRequest);
-    });
+    if (response.status >= 400) {
+      throw Error(`400+ response: ${response.status}\n${body}`);
+    }
+    return asset;
   }
 
   return promiseRetryer.run({
@@ -260,7 +191,7 @@ function uploadAsset(release, asset) {
     },
     maxRetries: 3,
     promise() {
-      return upload(release, asset);
+      return upload();
     },
   });
 }
@@ -275,7 +206,7 @@ checkToken()
   .then(createRelease)
   .then(uploadAssets)
   .then(publishRelease)
-  .catch((err) => {
+  .catch(err => {
     console.error(err.message || err);
     process.exit(1);
   });

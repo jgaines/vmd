@@ -2,10 +2,11 @@
 
 const fs = require('fs');
 const path = require('path');
-const url = require('url');
+const { pathToFileURL } = require('url');
 const {
   app,
   dialog,
+  net,
   protocol,
   shell,
   Menu,
@@ -47,7 +48,7 @@ if (conf.versions) {
 if (conf.get('list.highlight.themes')) {
   console.log('Available highlight.js themes:');
   styles.getHighlightThemes()
-    .forEach((name) => {
+    .forEach(name => {
       console.log(` - ${name}`);
     });
   app.exit(0);
@@ -83,6 +84,7 @@ if (fromFile) {
 function createWindowOptions(loadFromFile, fileOrContent) {
   const windowOptions = {
     devTools: conf.devtools,
+    zoom: conf.zoom,
     title: conf.title,
     window: conf.window,
     mainStylesheet: conf.get('styles.main'),
@@ -90,7 +92,7 @@ function createWindowOptions(loadFromFile, fileOrContent) {
     highlightTheme: conf.get('highlight.theme'),
     highlightStylesheet: conf.get('highlight.stylesheet'),
     handlers: {
-      openFileDialog: (win) => {
+      openFileDialog: win => {
         openFileDialog(win);
       },
     },
@@ -131,7 +133,7 @@ function openFileDialog(win, openInNewWindow) {
   };
 
   if (win) {
-    dialog.showOpenDialog(win, dialogOptions, (filePaths) => {
+    dialog.showOpenDialog(win, dialogOptions).then(({ filePaths }) => {
       if (!Array.isArray(filePaths) || !filePaths.length) {
         return;
       }
@@ -149,21 +151,10 @@ function openAboutDialog(win) {
 function registerEmojiProtocol() {
   const emojiPath = path.resolve(path.dirname(require.resolve('emojify.js')), '..', 'images', 'basic');
 
-  protocol.registerFileProtocol(
-    'emoji',
-    (req, callback) => {
-      const emoji = url.parse(req.url).hostname;
-      // eslint-disable-next-line standard/no-callback-literal
-      callback({
-        path: path.join(emojiPath, `${emoji}.png`),
-      });
-    },
-    (err) => {
-      if (err) {
-        console.error('failed to register protocol');
-      }
-    },
-  );
+  protocol.handle('emoji', request => {
+    const emoji = new URL(request.url).hostname;
+    return net.fetch(pathToFileURL(path.join(emojiPath, `${emoji}.png`)).toString());
+  });
 }
 
 function addApplicationMenu() {
@@ -346,7 +337,7 @@ function addApplicationMenu() {
         accelerator: process.platform === 'darwin' ? 'Alt+Command+I' : 'Ctrl+Shift+I',
         click(model, item, win) {
           if (win) {
-            win.toggleDevTools();
+            win.webContents.toggleDevTools();
           }
         },
       },
@@ -405,13 +396,22 @@ app.on('window-all-closed', () => {
   app.quit();
 });
 
-app.once('ready', () => {
+protocol.registerSchemesAsPrivileged([{
+  scheme: 'emoji',
+  privileges: {
+    secure: true,
+    standard: true,
+    supportFetchAPI: true,
+  },
+}]);
+
+app.whenReady().then(() => {
   registerEmojiProtocol();
   addApplicationMenu();
 
   if (!fromFile) {
     getStdin()
-      .then((body) => {
+      .then(body => {
         if (!body) {
           createWindow(createWindowOptions(true, defaultFilePath));
           return;

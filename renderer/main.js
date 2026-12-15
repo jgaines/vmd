@@ -1,589 +1,281 @@
-/* global vmd:true */
+(() => {
+  const { vmd } = window;
+  const hist = window.createHistory();
+  const zoom = window.createZoom(1);
+  let initialContent = true;
 
-const { remote } = require('electron');
-
-const url = remote.require('url');
-const path = remote.require('path');
-const fs = remote.require('fs');
-const {
-  shell,
-  clipboard,
-  nativeImage,
-} = remote;
-const conf = remote.getGlobal('conf');
-const currentWindow = remote.getCurrentWindow();
-const searchInPage = require('electron-in-page-search').default;
-const renderMarkdown = require('./render-markdown');
-const createMenu = require('../shared/create-menu');
-const hist = require('./history')();
-const zoom = require('./zoom')(conf.zoom);
-
-const inPageSearch = searchInPage(remote.getCurrentWebContents());
-
-hist.subscribe(() => {
-  vmd.setHistoryStatus(currentWindow.id, {
-    canGoBack: hist.canGoBack(),
-    canGoForward: hist.canGoForward(),
+  hist.subscribe(() => {
+    vmd.setHistoryStatus({
+      canGoBack: hist.canGoBack(),
+      canGoForward: hist.canGoForward(),
+    });
   });
-});
 
-function isMarkdownPath(filePath) {
-  // http://superuser.com/questions/249436/file-extension-for-markdown-files
-  return [
-    '.markdown',
-    '.mdown',
-    '.mkdn',
-    '.md',
-    '.mkd',
-    '.mdwn',
-    '.mdtxt',
-    '.mdtext',
-  ].indexOf(path.extname(filePath)) !== -1;
-}
+  function isMarkdownPath(filePath) {
+    return [
+      '.markdown',
+      '.mdown',
+      '.mkdn',
+      '.md',
+      '.mkd',
+      '.mdwn',
+      '.mdtxt',
+      '.mdtext',
+    ].some(extension => filePath.toLowerCase().endsWith(extension));
+  }
 
-function getImageDataUrl(imageUrl, callback) {
-  const img = new window.Image();
+  function getImageDataUrl(imageUrl, callback) {
+    const img = new window.Image();
 
-  img.onload = function handleImgLoaded() {
-    const canvas = document.createElement('canvas');
-    canvas.width = img.naturalWidth;
-    canvas.height = img.naturalHeight;
+    img.onload = function handleImgLoaded() {
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      canvas.getContext('2d').drawImage(img, 0, 0);
+      callback(canvas.toDataURL('image/png'));
+    };
 
-    canvas.getContext('2d').drawImage(img, 0, 0);
+    img.src = imageUrl;
+  }
 
-    callback(null, canvas.toDataURL('image/png'));
-  };
-
-  img.src = imageUrl;
-}
-
-function copyImageToClipboard(imageInfo, callback) {
-  if (!imageInfo) {
-    if (typeof callback === 'function') {
-      callback(new Error('no image info'));
+  function copyImage(imageInfo) {
+    if (!imageInfo) {
       return;
+    }
+
+    if (imageInfo.type === 'external') {
+      getImageDataUrl(imageInfo.href, dataUrl => vmd.copyImage({ dataUrl }));
+      return;
+    }
+
+    if (imageInfo.type === 'file') {
+      vmd.copyImage({ path: imageInfo.path });
     }
   }
 
-  if (imageInfo.type === 'external') {
-    getImageDataUrl(imageInfo.href, (dataUrlErr, dataUrl) => {
-      if (dataUrlErr) {
+  function scrollToHash(hash) {
+    if (!hash) {
+      document.body.scrollIntoView(true);
+      return;
+    }
+
+    const hashName = hash.slice(1);
+    const el = document.getElementById(hashName) || document.querySelector(`a[name="${hashName}"]`);
+
+    if (el) {
+      el.scrollIntoView(true);
+    }
+  }
+
+  function navigateTo(item) {
+    if (item === null) {
+      return;
+    }
+
+    const currentFilePath = document.body.getAttribute('data-filepath');
+    const isSameFile = !item.filePath || currentFilePath === item.filePath;
+
+    if (isSameFile) {
+      scrollToHash(item.hash);
+      return;
+    }
+
+    if (item.filePath) {
+      vmd.setFilePath(item.filePath);
+    }
+  }
+
+  function findClosestNode(nodeName, el) {
+    let closestNode = el;
+    for (; closestNode && closestNode !== document; closestNode = closestNode.parentNode) {
+      if (closestNode.nodeName === nodeName) {
+        return closestNode;
+      }
+    }
+
+    return null;
+  }
+
+  function getLinkType(el) {
+    if (!el) {
+      return null;
+    }
+
+    const href = el.getAttribute('href') || el.getAttribute('src');
+    if (!href) {
+      return null;
+    }
+
+    return vmd.resolveLink({
+      filePath: document.body.getAttribute('data-filepath'),
+      href,
+    });
+  }
+
+  function handleLink(ev) {
+    if (ev.target === document.querySelector('.welcome-page')) {
+      vmd.openFileDialog();
+      return;
+    }
+
+    const link = getLinkType(findClosestNode('A', ev.target));
+    if (!link) {
+      return;
+    }
+
+    if (link.type === 'external') {
+      vmd.openExternal(link.href);
+      return;
+    }
+
+    if (link.type === 'hash') {
+      navigateTo(hist.push({ filePath: link.path, hash: link.hash }));
+      return;
+    }
+
+    if (link.type === 'directory' || link.type === 'file') {
+      vmd.openPath(link.path);
+      return;
+    }
+
+    if (link.type === 'markdown-file') {
+      if (ev.shiftKey) {
+        vmd.openFile(link.path);
         return;
       }
 
-      try {
-        clipboard.writeImage(nativeImage.createFromDataURL(dataUrl));
-      } catch (clipboardWriteErr) {
-        console.error(clipboardWriteErr);
-      }
-    });
-    return;
+      navigateTo(hist.push({ filePath: link.path }));
+    }
   }
 
-  if (imageInfo.type === 'file') {
-    try {
-      clipboard.writeImage(nativeImage.createFromPath(imageInfo.path));
+  function updateSelection() {
+    const selection = window.getSelection();
+    const text = selection && selection.toString();
+
+    if (text) {
+      vmd.setSelection(text);
       return;
-    } catch (err) {
-      console.error(err);
     }
-  }
-}
 
-function scrollToHash(hash) {
-  if (!hash) {
-    document.body.scrollIntoView(true);
-    return;
+    vmd.clearSelection();
   }
 
-  const hashName = hash.slice(1);
-  const el = document.getElementById(hashName) || document.querySelector(`a[name="${hashName}"]`);
-
-  if (el) {
-    el.scrollIntoView(true);
-  }
-}
-
-function navigateTo(item) {
-  if (item === null) {
-    return;
-  }
-
-  const currentFilePath = document.body.getAttribute('data-filepath');
-  const isSameFile = !item.filePath || (currentFilePath === item.filePath);
-
-  if (isSameFile) {
-    scrollToHash(item.hash);
-    return;
-  }
-
-  if (item.filePath) {
-    vmd.setFilePath(currentWindow.id, item.filePath);
-  }
-}
-
-function findClosestNode(nodeName, el) {
-  let closestNode = el;
-  for (; closestNode && closestNode !== document; closestNode = closestNode.parentNode) {
-    if (closestNode.nodeName === nodeName) {
-      return closestNode;
+  function findInPage() {
+    const term = window.prompt('Find in page');
+    if (term) {
+      window.find(term);
     }
   }
 
-  return null;
-}
+  vmd.on('print', () => window.print());
+  vmd.on('find', findInPage);
+  vmd.on('zoom-in', () => zoom.zoomIn());
+  vmd.on('zoom-out', () => zoom.zoomOut());
+  vmd.on('zoom-reset', () => zoom.reset());
+  vmd.on('history-back', () => navigateTo(hist.back()));
+  vmd.on('history-forward', () => navigateTo(hist.forward()));
+  vmd.on('context-action', action => {
+    if (action.type === 'navigate-hash') {
+      navigateTo(hist.push({ filePath: action.path, hash: action.hash }));
+    } else if (action.type === 'navigate-file') {
+      navigateTo(hist.push({ filePath: action.path }));
+    } else if (action.type === 'open-file') {
+      vmd.openFile(action.path);
+    } else if (action.type === 'copy-image') {
+      copyImage(action.image);
+    }
+  });
 
-const findClosestLink = findClosestNode.bind(null, 'A');
-const findClosestImage = findClosestNode.bind(null, 'IMG');
+  vmd.on('md', data => {
+    const { body } = document;
+    const pageContent = document.querySelector('.page-content');
 
-function getLinkType(el) {
-  if (!el) {
-    return null;
-  }
+    if (initialContent) {
+      zoom.init(data.zoom);
+      initialContent = false;
+    }
 
-  const href = el.getAttribute('href') || el.getAttribute('src');
+    document.getElementById('main-style').textContent = data.mainStyle || '';
+    document.getElementById('highlight-style').textContent = data.highlightStyle || '';
+    document.getElementById('extra-style').textContent = data.extraStyle || '';
 
-  if (!href) {
-    return null;
-  }
-
-  const filePath = document.body.getAttribute('data-filepath');
-  const parsedHref = url.parse(href);
-  const {
-    hash,
-    protocol,
-    pathname,
-  } = parsedHref;
-
-  if (protocol && protocol !== 'file:') {
-    return {
-      type: 'external',
-      href,
-    };
-  }
-
-  if (hash && !protocol && !pathname) {
-    return {
-      type: 'hash',
-      path: filePath,
-      hash,
-    };
-  }
-
-  if (filePath && pathname) {
-    try {
-      const targetPath = path.resolve(path.dirname(filePath), pathname);
-      const stat = fs.statSync(targetPath);
-
-      if (stat.isFile()) {
-        if (hash && filePath === targetPath) {
-          return {
-            type: 'hash',
-            path: filePath,
-            hash,
-          };
-        }
-
-        if (isMarkdownPath(targetPath)) {
-          return {
-            type: 'markdown-file',
-            path: targetPath,
-          };
-        }
-
-        return {
-          type: 'file',
-          path: targetPath,
-        };
+    if (data.filePath) {
+      body.setAttribute('data-filepath', data.filePath);
+      if (hist.current() === null) {
+        hist.push({ filePath: data.filePath });
       }
-
-      if (stat.isDirectory()) {
-        return {
-          type: 'directory',
-          path: targetPath,
-        };
-      }
-    } catch (err) {
-      console.error(err);
+    } else {
+      body.removeAttribute('data-filepath');
+      hist.push({ hash: '' });
     }
-  }
 
-  return null;
-}
+    document.querySelector('base').href = data.baseUrl || window.location.href;
+    pageContent.innerHTML = `<div class="markdown-body">${data.contents}</div>`;
+  });
 
-function handleLink(ev) {
-  if (ev.target === document.querySelector('.welcome-page')) {
-    vmd.openFileDialog();
-    return;
-  }
+  window.addEventListener('click', ev => {
+    ev.preventDefault();
+    handleLink(ev);
+  });
 
-  const link = getLinkType(findClosestLink(ev.target));
+  window.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape') {
+      vmd.closeWindow();
+    }
+  });
 
-  if (!link) {
-    return;
-  }
+  window.addEventListener('mouseup', updateSelection);
+  window.addEventListener('keyup', updateSelection);
 
-  if (link.type === 'external') {
-    shell.openExternal(link.href);
-    return;
-  }
+  document.addEventListener('drop', ev => {
+    ev.preventDefault();
+    ev.stopPropagation();
 
-  if (link.type === 'hash') {
-    navigateTo(hist.push({
-      filePath: link.path,
-      hash: link.hash,
-    }));
-    return;
-  }
+    const file = ev.dataTransfer.files.length && ev.dataTransfer.files[0];
+    const filePath = file && vmd.getPathForFile(file);
 
-  if (link.type === 'directory' || link.type === 'file') {
-    shell.openItem(link.path);
-    return;
-  }
+    if (!filePath || !isMarkdownPath(filePath)) {
+      return;
+    }
 
-  if (link.type === 'markdown-file') {
     if (ev.shiftKey) {
-      vmd.openFile(link.path);
+      vmd.openFile(filePath);
       return;
     }
 
-    navigateTo(hist.push({
-      filePath: link.path,
-    }));
-  }
-}
+    vmd.setFilePath(filePath);
+  });
 
-function updateSelection() {
-  const selection = window.getSelection();
+  document.addEventListener('dragover', ev => {
+    ev.preventDefault();
+    ev.stopPropagation();
+  });
 
-  if (selection) {
-    const str = selection.toString();
+  document.addEventListener('dragenter', ev => {
+    ev.preventDefault();
+    ev.stopPropagation();
+  });
 
-    if (str) {
-      vmd.setSelection(currentWindow.id, selection.toString());
-      return;
-    }
-  }
+  document.addEventListener('dragleave', ev => {
+    ev.preventDefault();
+    ev.stopPropagation();
+  });
 
-  vmd.clearSelection(currentWindow.id);
-}
+  setInterval(updateSelection, 1000);
 
-vmd.onPrintAction(() => {
-  window.print();
-});
-
-vmd.onFindAction(() => {
-  inPageSearch.openSearchWindow();
-});
-
-vmd.onZoomInAction(zoom.zoomIn.bind(zoom));
-vmd.onZoomOutAction(zoom.zoomOut.bind(zoom));
-vmd.onZoomResetAction(zoom.reset.bind(zoom));
-
-vmd.onHistoryBackAction(() => {
-  navigateTo(hist.back());
-});
-
-vmd.onHistoryForwardAction(() => {
-  navigateTo(hist.forward());
-});
-
-vmd.onContent((ev, data) => {
-  const { body } = document;
-  const pageContent = document.querySelector('.page-content');
-  const base = document.querySelector('base');
-
-  if (data.filePath) {
-    body.setAttribute('data-filepath', data.filePath);
-
-    if (hist.current() === null) {
-      hist.push({ filePath: data.filePath });
-    }
-  } else {
-    hist.push({ hash: '' });
-  }
-
-  if (data.baseUrl) {
-    base.setAttribute('href', data.baseUrl);
-  }
-
-  if (data.isHTML) {
-    pageContent.innerHTML = data.contents;
-  } else {
-    let mdBody = document.querySelector('.markdown-body');
-
-    if (!mdBody) {
-      pageContent.innerHTML = '<div class="markdown-body"></div>';
-      mdBody = document.querySelector('.markdown-body');
-    }
-
-    renderMarkdown(data.contents, conf, (err, file) => {
-      if (err) {
-        console.error(err);
-      }
-      mdBody.innerHTML = String(file);
-    });
-  }
-});
-
-window.addEventListener('click', (ev) => {
-  ev.preventDefault();
-  handleLink(ev);
-});
-
-window.addEventListener('keydown', (ev) => {
-  const esc = ev.keyCode === 27;
-
-  if (esc) {
-    if (inPageSearch && inPageSearch.opened) {
-      inPageSearch.closeSearchWindow();
-      return;
-    }
-
-    currentWindow.close();
-  }
-});
-
-window.addEventListener('mouseup', () => {
-  updateSelection();
-});
-
-window.addEventListener('keyup', () => {
-  updateSelection();
-});
-
-document.addEventListener('drop', (ev) => {
-  ev.preventDefault();
-  ev.stopPropagation();
-
-  const filePath = ev.dataTransfer.files.length && ev.dataTransfer.files[0].path;
-
-  if (!filePath || !isMarkdownPath(filePath)) {
-    return;
-  }
-
-  if (ev.shiftKey) {
-    vmd.openFile(filePath);
-    return;
-  }
-
-  vmd.setFilePath(currentWindow.id, filePath);
-});
-
-document.addEventListener('dragover', (ev) => {
-  ev.preventDefault();
-  ev.stopPropagation();
-});
-
-document.addEventListener('dragenter', (ev) => {
-  ev.preventDefault();
-  ev.stopPropagation();
-  if (ev.toElement !== document.body) {
-    return;
-  }
-  document.body.setAttribute('data-isDragging', true);
-});
-
-document.addEventListener('dragleave', (ev) => {
-  ev.preventDefault();
-  ev.stopPropagation();
-  if (ev.x === 0 && ev.y === 0) {
-    document.body.setAttribute('data-isDragging', false);
-  }
-});
-
-setInterval(() => {
-  updateSelection();
-}, 1000);
-
-function addContextMenu() {
-  const template = [
-    {
-      label: 'Open folder',
-      click(model) {
-        if (model.link) {
-          shell.openItem(model.link.path);
-        }
-      },
-      visible(model) {
-        return model.link && model.link.type === 'directory';
-      },
-    },
-    {
-      label: 'Open file',
-      click(model) {
-        if (model.link && model.link.type === 'file') {
-          shell.openItem(model.link.path);
-        }
-
-        if (model.link && model.link.type === 'markdown-file') {
-          navigateTo(hist.push({
-            filePath: model.link.path,
-          }));
-        }
-      },
-      visible(model) {
-        return model.link && (model.link.type === 'file' || model.link.type === 'markdown-file');
-      },
-    },
-    {
-      label: 'Open image',
-      click(model) {
-        if (model.img) {
-          shell.openItem(model.img.path);
-        }
-      },
-      visible(model) {
-        return model.img && model.img.type === 'file';
-      },
-    },
-    {
-      label: 'Open file in new window',
-      click(model) {
-        if (model.link) {
-          vmd.openFile(model.link.path);
-        }
-      },
-      visible(model) {
-        return model.link && model.link.type === 'markdown-file';
-      },
-    },
-    {
-      label: 'Scroll to anchor',
-      click(model) {
-        if (model.link) {
-          navigateTo(hist.push({
-            filePath: model.link.path,
-            hash: model.link.hash,
-          }));
-        }
-      },
-      visible(model) {
-        return model.link && model.link.type === 'hash';
-      },
-    },
-    {
-      label: 'Open link',
-      click(model) {
-        if (model.link) {
-          shell.openExternal(model.link.href);
-        }
-      },
-      visible(model) {
-        return model.link && model.link.type === 'external';
-      },
-    },
-    {
-      type: 'separator',
-      visible(model) {
-        return !!model.link;
-      },
-    },
-    {
-      label: 'Copy',
-      role: 'copy',
-      visible(model) {
-        return !!model.selection;
-      },
-    },
-    {
-      label: 'Copy link address',
-      click(model) {
-        if (model.link) {
-          clipboard.writeText(model.link.href);
-        }
-      },
-      visible(model) {
-        return model.link && model.link.type === 'external';
-      },
-    },
-    {
-      label: 'Copy image address',
-      click(model) {
-        if (model.img) {
-          clipboard.writeText(model.img.href);
-        }
-      },
-      visible(model) {
-        return model.img && model.img.type === 'external';
-      },
-    },
-    {
-      label: 'Copy path',
-      click(model) {
-        if (model.link) {
-          clipboard.writeText(model.link.path);
-        }
-      },
-      visible(model) {
-        const types = [
-          'directory',
-          'file',
-          'markdown-file',
-        ];
-        return model.link && types.indexOf(model.link.type) !== -1;
-      },
-    },
-    {
-      label: 'Copy image path',
-      click(model) {
-        if (model.img) {
-          clipboard.writeText(model.img.path);
-        }
-      },
-      visible(model) {
-        return model.img && model.img.type === 'file';
-      },
-    },
-    {
-      label: 'Copy image',
-      click(model) {
-        if (model.img) {
-          copyImageToClipboard(model.img);
-        }
-      },
-      visible(model) {
-        return !!model.img;
-      },
-    },
-    {
-      label: 'Select All',
-      role: 'selectall',
-    },
-    {
-      type: 'separator',
-    },
-    {
-      label: 'Inspect Element',
-      click(model, item, win) {
-        if (win) {
-          win.inspectElement(model.x, model.y);
-        }
-      },
-    },
-  ];
-
-  const contextMenu = createMenu(template, {});
-
-  window.addEventListener('contextmenu', (ev) => {
+  window.addEventListener('contextmenu', ev => {
     ev.preventDefault();
 
     const selection = window.getSelection();
     const selectionText = selection && selection.toString();
-
     const el = document.elementFromPoint(ev.x, ev.y) || null;
 
-    contextMenu.update({
+    vmd.showContextMenu({
       x: ev.x,
       y: ev.y,
       selection: selectionText,
-      element: el,
-      link: getLinkType(findClosestLink(el)),
-      img: getLinkType(findClosestImage(el)),
+      link: getLinkType(findClosestNode('A', el)),
+      img: getLinkType(findClosestNode('IMG', el)),
     });
-
-    contextMenu.getMenu().popup(currentWindow);
   }, false);
-}
-
-addContextMenu();
+})();

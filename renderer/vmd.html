@@ -1,9 +1,67 @@
+<!doctype html>
+<html>
 <head>
-  <style><%= mainStyle %></style>
-  <style><%= highlightStyle %></style>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data: blob: emoji: http: https:; base-uri file:">
+  <base>
+  <style id="main-style"></style>
+  <style id="highlight-style"></style>
   <style>
     body {
       overflow-y: auto!important;
+    }
+
+    body:has(.welcome-page) {
+      margin: 0;
+      background-color: #fff;
+      font-family: sans-serif;
+      color: rgba(33, 33, 33, 1);
+    }
+
+    body[data-isdragging=true]:has(.welcome-page) {
+      color: rgba(33, 33, 33, 0.4);
+      background-color: rgba(38, 20, 19, 0.05);
+    }
+
+    .welcome-page {
+      position: absolute;
+      width: 80%;
+      left: 10%;
+      top: 50%;
+      transform: translateY(-50%);
+      cursor: pointer;
+    }
+
+    .welcome-page > * {
+      pointer-events: none;
+    }
+
+    .welcome-page .logo {
+      margin-bottom: 6vh;
+    }
+
+    .welcome-page .logo img {
+      display: block;
+      width: 30vh;
+      margin: 0 auto;
+    }
+
+    .welcome-page .instructions {
+      text-align: center;
+      font-weight: bold;
+      font-size: 7vh;
+    }
+
+    .welcome-page .instructions p {
+      margin: 0;
+    }
+
+    .welcome-page .instructions p + p {
+      margin-top: 3.5vh;
+    }
+
+    .welcome-page .trigger {
+      text-decoration: underline;
     }
 
     a:hover::before {
@@ -44,28 +102,6 @@
       border: 2px solid green;
     }
 
-    .electron-in-page-search-window {
-      position: fixed;
-      top: 0;
-      right: 0;
-      border: solid grey 1px;
-      background-color: white;
-      width: 300px;
-      height: 36px;
-      opacity: 1;
-      transition: opacity 0.2s ease-out;
-    }
-
-    .electron-in-page-search-window.search-inactive {
-      opacity: 0;
-      pointer-events: none;
-    }
-
-    .electron-in-page-search-window.search-active {
-      opacity: 1;
-      pointer-events: all;
-    }
-
     table.frontmatter {
       font-size: 12px;
       line-height: 1;
@@ -81,10 +117,12 @@
       padding: 16px;
     }
   </style>
-  <style><%= extraStyle %></style>
-  <base>
+  <style id="extra-style"></style>
+</head>
 <body>
-  <div class="page-content">
-  </div>
+  <div class="page-content"></div>
+  <script src="history.js"></script>
+  <script src="zoom.js"></script>
   <script src="main.js"></script>
 </body>
+</html>

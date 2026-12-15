@@ -1,117 +1,118 @@
 const path = require('path');
 const fs = require('fs');
-const remark = require('remark');
-const slug = require('remark-slug');
-const hljs = require('remark-highlight.js');
-const emojiToGemoji = require('remark-emoji-to-gemoji');
-const html = require('remark-html');
-const visit = require('unist-util-visit');
-const frontmatter = require('remark-frontmatter');
 const yaml = require('js-yaml');
 const toml = require('toml');
 
 const emojiPath = path.resolve(path.dirname(require.resolve('emojify.js')), '..', 'images', 'basic');
+let modulePromise;
+
+function loadModules() {
+  if (!modulePromise) {
+    modulePromise = Promise.all([
+      import('remark'),
+      import('remark-frontmatter'),
+      import('remark-gfm'),
+      import('remark-rehype'),
+      import('rehype-highlight'),
+      import('rehype-slug'),
+      import('rehype-stringify'),
+      import('unist-util-visit'),
+    ]).then(([
+      { remark },
+      { default: frontmatter },
+      { default: gfm },
+      { default: remarkRehype },
+      { default: rehypeHighlight },
+      { default: rehypeSlug },
+      { default: rehypeStringify },
+      { visit },
+    ]) => ({
+      frontmatter,
+      gfm,
+      rehypeHighlight,
+      rehypeSlug,
+      rehypeStringify,
+      remark,
+      remarkRehype,
+      visit,
+    }));
+  }
+
+  return modulePromise;
+}
 
 function gemojiExists(emoji) {
   try {
-    const stat = fs.statSync(path.join(emojiPath, `${emoji}.png`));
-    return stat.isFile();
-  } catch (err) {
+    return fs.statSync(path.join(emojiPath, `${emoji}.png`)).isFile();
+  } catch {
     return false;
   }
 }
 
-function gemojiToImages() {
+function gemojiToImages(visit) {
   function extractTextNode(string, start, end) {
     const startLine = string.slice(0, start).split('\n');
     const endLine = string.slice(0, end).split('\n');
 
-    const position = {
-      start: {
-        line: startLine.length,
-        column: startLine[startLine.length - 1].length + 1,
-      },
-      end: {
-        line: endLine.length,
-        column: endLine[endLine.length - 1].length + 1,
-      },
-    };
-
-    const textNode = {
+    return {
       type: 'text',
       value: string.slice(start, end),
-      position,
+      position: {
+        start: {
+          line: startLine.length,
+          column: startLine[startLine.length - 1].length + 1,
+        },
+        end: {
+          line: endLine.length,
+          column: endLine[endLine.length - 1].length + 1,
+        },
+      },
     };
-
-    return textNode;
   }
 
   return function transformer(tree) {
-    const reg = /:([^:]+):/g;
-
     visit(tree, 'text', (node, nodeIndex, parent) => {
-      // Because adding nodes to parent.children changes the indices and the
-      // nodeIndex provided by `visit` is therefore wrong we need to find the
-      // new index
-      const actualIndex = parent.children.reduce((newIndex, child, index) => {
-        if (child === node) {
-          return index;
-        }
-
-        return newIndex;
-      }, null);
-
       const nodes = [];
+      const reg = /:([^:]+):/g;
       let lastIndex = 0;
-      let m;
+      let match;
 
-      // eslint-disable-next-line no-cond-assign
-      while ((m = reg.exec(node.value)) !== null) {
-        const gemojiLength = m[0].length;
-        const gemojiName = m[1];
+      match = reg.exec(node.value);
+      while (match !== null) {
+        const gemojiName = match[1];
+        if (gemojiExists(gemojiName)) {
+          if (match.index !== lastIndex) {
+            const textNode = extractTextNode(node.value, lastIndex, match.index);
+            nodes.push(textNode);
+          }
 
-        if (!gemojiExists(gemojiName)) {
-          return;
-        }
-
-        if (m.index !== lastIndex) {
-          const textNode = extractTextNode(node.value, lastIndex, m.index);
-          lastIndex += textNode.value.length;
-          nodes.push(textNode);
-        }
-
-        const imageNode = {
-          type: 'image',
-          data: {
-            hProperties: {
-              align: 'absmiddle',
-              alt: `:${gemojiName}:`,
-              className: 'emoji',
+          nodes.push({
+            type: 'image',
+            data: {
+              hProperties: {
+                align: 'absmiddle',
+                alt: `:${gemojiName}:`,
+                className: 'emoji',
+              },
             },
-          },
-          url: `emoji://${gemojiName}`,
-          title: `:${gemojiName}:`,
-        };
+            url: `emoji://${gemojiName}`,
+            title: `:${gemojiName}:`,
+          });
+          lastIndex = match.index + match[0].length;
+        }
 
-        nodes.push(imageNode);
+        match = reg.exec(node.value);
+      }
 
-        lastIndex += gemojiLength;
+      if (!nodes.length) {
+        return;
       }
 
       if (lastIndex !== node.value.length) {
-        const textNode = extractTextNode(node.value, lastIndex, node.value.length);
-        nodes.push(textNode);
+        nodes.push(extractTextNode(node.value, lastIndex, node.value.length));
       }
 
-      const beforeNodes = parent.children.slice(0, actualIndex);
-      const afterNodes = parent.children.slice(actualIndex + 1);
-
-      // eslint-disable-next-line no-param-reassign
-      parent.children = [].concat(
-        beforeNodes,
-        nodes,
-        afterNodes,
-      );
+      parent.children.splice(nodeIndex, 1, ...nodes);
     });
   };
 }
@@ -125,9 +126,9 @@ function patchNode(context, key, value) {
   return context[key];
 }
 
-function fixCheckListStyles() {
+function fixCheckListStyles(visit) {
   return function transformer(tree) {
-    visit(tree, 'listItem', (node) => {
+    visit(tree, 'listItem', node => {
       if (node.checked !== null) {
         const data = patchNode(node, 'data', {});
         patchNode(data, 'hProperties', {
@@ -138,60 +139,42 @@ function fixCheckListStyles() {
   };
 }
 
-function fixCodeClass() {
-  return function transformer(tree) {
-    visit(tree, 'code', (node) => {
-      const data = patchNode(node, 'data', {});
-      const hProperties = patchNode(data, 'hProperties', {});
-      hProperties.className = ['hljs'];
-    });
-  };
-}
-
-function objectToMdastTable(obj) {
+function objectToMdastTable(obj, seen = new Set(), depth = 0) {
   const isObject = Object.prototype.toString.call(obj) === '[object Object]';
   const isArray = Array.isArray(obj);
 
   if (!isObject && !isArray) {
-    return {
-      type: 'text',
-      value: String(obj),
-    };
+    return { type: 'text', value: String(obj) };
   }
+
+  if (depth > 8 || seen.has(obj)) {
+    return { type: 'text', value: '[nested content omitted]' };
+  }
+  seen.add(obj);
 
   const createTable = (columnCount, children) => ({
     type: 'table',
-    data: {
-      hProperties: {
-        className: 'frontmatter',
-      },
-    },
+    data: { hProperties: { className: 'frontmatter' } },
     align: new Array(columnCount).fill('center'),
     children,
   });
-
-  const createRow = children => ({
-    type: 'tableRow',
-    children,
-  });
-
+  const createRow = children => ({ type: 'tableRow', children });
   const createCell = (nodeType, value) => ({
     type: 'tableCell',
-    data: {
-      hName: nodeType,
-    },
-    children: [
-      value,
-    ],
+    data: { hName: nodeType },
+    children: [value],
   });
 
   if (isObject) {
-    const head = Object.keys(obj).map(key => createCell('th', {
+    const keys = Object.keys(obj).slice(0, 100);
+    const head = keys.map(key => createCell('th', {
       type: 'text',
       value: key,
     }));
-
-    const body = Object.keys(obj).map(key => createCell('td', objectToMdastTable(obj[key])));
+    const body = keys.map(key => createCell(
+      'td',
+      objectToMdastTable(obj[key], seen, depth + 1),
+    ));
 
     return createTable(head.length, [
       createRow(head),
@@ -199,100 +182,89 @@ function objectToMdastTable(obj) {
     ]);
   }
 
-  const body = obj.map(value => createCell('td', objectToMdastTable(value)));
-
-  return createTable(body.length, [
-    createRow(body),
-  ]);
+  const body = obj.slice(0, 100)
+    .map(value => createCell('td', objectToMdastTable(value, seen, depth + 1)));
+  return createTable(body.length, [createRow(body)]);
 }
 
-function renderFrontMatter(renderMode) {
+function renderFrontMatter(visit, renderMode) {
   return function transformer(tree) {
-    const visitor = (format, parse) => {
+    const parse = (format, parser) => {
       visit(tree, format, (node, nodeIndex, parent) => {
-        if (parent.type === 'root' && nodeIndex === 0) {
-          const getNodes = () => {
-            try {
-              switch (renderMode) {
-                case 'none':
-                  return [];
-                case 'code':
-                  return [{
-                    type: 'code',
-                    lang: format,
-                    value: node.value,
-                  }];
-                case 'table':
-                  return [
-                    objectToMdastTable(parse(node.value)),
-                  ];
-                default:
-                  throw new Error(`Unknown Front Matter render mode: ${renderMode}`);
-              }
-            } catch (err) {
-              return [{
-                type: 'code',
-                lang: 'toml',
-                value: node.value,
-                data: {
-                  hProperties: {
-                    title: err.message || err,
-                  },
-                },
-              }];
-            }
-          };
-
-          // eslint-disable-next-line no-param-reassign
-          parent.children = [].concat(
-            getNodes(),
-            parent.children.slice(nodeIndex + 1),
-          );
+        if (parent.type !== 'root' || nodeIndex !== 0) {
+          return;
         }
+
+        let nodes;
+        try {
+          if (node.value.length > 65536) {
+            throw new Error('Front matter exceeds 64 KiB');
+          }
+
+          if (renderMode === 'none') {
+            nodes = [];
+          } else if (renderMode === 'code') {
+            nodes = [{ type: 'code', lang: format, value: node.value }];
+          } else if (renderMode === 'table') {
+            nodes = [objectToMdastTable(parser(node.value))];
+          } else {
+            throw new Error(`Unknown Front Matter render mode: ${renderMode}`);
+          }
+        } catch (err) {
+          nodes = [{
+            type: 'code',
+            lang: format,
+            value: node.value,
+            data: { hProperties: { title: err.message || err } },
+          }];
+        }
+
+        parent.children.splice(nodeIndex, 1, ...nodes);
       });
     };
 
-    visitor('yaml', yaml.safeLoad);
-    visitor('toml', toml.parse);
-    visitor('json', value => JSON.parse(`{${value}}`));
+    parse('yaml', value => yaml.load(value, { maxAliasCount: 20 }));
+    parse('toml', toml.parse);
+    parse('json', value => JSON.parse(`{${value}}`));
   };
 }
 
-module.exports = function renderMarkdown(text, config, callback) {
-  const frontMatterRenderer = config.get('frontmatter.renderer');
-
+async function processMarkdown(text, config) {
+  const {
+    frontmatter,
+    gfm,
+    rehypeHighlight,
+    rehypeSlug,
+    rehypeStringify,
+    remark,
+    remarkRehype,
+    visit,
+  } = await loadModules();
+  const renderMode = config.get('frontmatter.renderer');
   const enabledFrontMatters = config.get('frontmatter.formats')
     .split(',')
     .map(format => format.toLowerCase());
-
   const frontMatters = [
-    {
-      type: 'yaml',
-      marker: '-',
-    },
-    {
-      type: 'toml',
-      marker: '+',
-    },
-    {
-      type: 'json',
-      fence: {
-        open: '{',
-        close: '}',
-      },
-    },
+    { type: 'yaml', marker: '-' },
+    { type: 'toml', marker: '+' },
+    { type: 'json', fence: { open: '{', close: '}' } },
   ].filter(matter => enabledFrontMatters.includes(matter.type));
 
-  remark()
-    .use(emojiToGemoji)
-    .use(gemojiToImages)
-    .use(fixCheckListStyles)
-    .use(fixCodeClass)
-    .use(slug)
+  return remark()
     .use(frontmatter, frontMatters)
-    .use(() => renderFrontMatter(frontMatterRenderer))
-    .use([hljs, html], {
-      sanitize: false,
-    })
-    .process(text, callback);
+    .use(gfm)
+    .use(() => gemojiToImages(visit))
+    .use(() => fixCheckListStyles(visit))
+    .use(() => renderFrontMatter(visit, renderMode))
+    .use(remarkRehype, { allowDangerousHtml: false })
+    .use(rehypeHighlight, { detect: true, ignoreMissing: true })
+    .use(rehypeSlug)
+    .use(rehypeStringify)
+    .process(text);
+}
+
+module.exports = function renderMarkdown(text, config, callback) {
+  processMarkdown(text, config)
+    .then(file => callback(null, file))
+    .catch(callback);
 };
