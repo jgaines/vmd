@@ -2,8 +2,21 @@ const assert = require('assert');
 const sanitizeContent = require('../main/content');
 const renderMarkdown = require('../renderer/render-markdown');
 const parseArguments = require('../main/argv');
+const sandboxHelperIsMisconfigured = require('../bin/sandbox');
 
 const dangerousScheme = ['java', 'script:'].join('');
+const sandboxFailure = 'FATAL: SUID sandbox helper binary was found, but is not configured correctly.';
+
+assert.strictEqual(sandboxHelperIsMisconfigured('/electron', 'linux', () => ({ stderr: '' })), false);
+assert.strictEqual(sandboxHelperIsMisconfigured('/electron', 'linux', () => ({
+  stderr: sandboxFailure,
+})), true);
+assert.strictEqual(sandboxHelperIsMisconfigured('/electron', 'darwin', () => {
+  assert.fail('non-Linux platforms should not probe Electron');
+}), false);
+assert.strictEqual(sandboxHelperIsMisconfigured('/electron', 'linux', () => ({
+  error: new Error('missing'),
+})), false);
 
 assert.deepStrictEqual(
   parseArguments([

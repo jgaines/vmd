@@ -67,6 +67,12 @@ same as on GitHub.
 $ npm install -g vmd
 ```
 
+On Linux, some user-local npm installations cannot give Electron's
+`chrome-sandbox` helper the required root ownership and setuid mode. In that
+case vmd prints a warning and falls back to Chromium's `--no-sandbox` mode so
+the application can still start. To retain Chromium sandboxing, configure the
+installed helper with root ownership and mode `4755` instead.
+
 To install directly from a specific GitHub branch, use:
 
 ```bash
