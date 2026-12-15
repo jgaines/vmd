@@ -67,6 +67,15 @@ same as on GitHub.
 $ npm install -g vmd
 ```
 
+To install directly from a specific GitHub branch, use:
+
+```bash
+$ npm install -g github:USERNAME/REPOSITORY#BRANCH
+```
+
+For example, `npm install -g github:jgaines/vmd#jgaines` installs the
+`jgaines` branch from the `jgaines/vmd` repository.
+
 ## Usage
 
 ```
